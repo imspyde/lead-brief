@@ -65,19 +65,24 @@ def send_email(subject: str, text: str) -> None:
 )
 def websites(leads: Leads, ctx: Ctx) -> dict[str, str]:
     last_try = ctx.attempt == 2
-    ctx.log.info(f"try {ctx.attempt + 1} of 3")
+    ctx.log.info(f"Try {ctx.attempt + 1} of 3: reading "
+                 f"{len(leads.sites)} websites")
     about = {}
     for site in leads.sites:
         try:
             about[site] = read_site(site, 10)
+            ctx.log.info(f"Read {site}")
         except httpx.HTTPError:
             if not last_try:
+                ctx.log.info(f"{site} didn't answer, "
+                             "trying again in 5 s")
                 raise Fail(
                     f"{site} didn't answer",
                     category=EXECUTION,
                     retry_after_ms=5_000,
                 )
-            ctx.log.info(f"{site} still didn't answer")
+            ctx.log.info(f"{site} still didn't answer, "
+                         "noting it in the brief")
             about[site] = "Site didn't answer."
     return about
 
@@ -87,8 +92,12 @@ def websites(leads: Leads, ctx: Ctx) -> dict[str, str]:
     execution=Execution(machine="gp-2"),
     retry=Retry(max_attempts=3),
 )
-def emails(leads: Leads) -> dict[str, str]:
-    return {s: who_runs_email(s) for s in leads.sites}
+def emails(leads: Leads, ctx: Ctx) -> dict[str, str]:
+    email = {}
+    for site in leads.sites:
+        email[site] = who_runs_email(site)
+        ctx.log.info(f"{site} email: {email[site]}")
+    return email
 
 
 @wf.node(
@@ -96,7 +105,7 @@ def emails(leads: Leads) -> dict[str, str]:
     env=["RESEND_API_KEY", "MY_EMAIL"],
     retry=Retry(max_attempts=1),
 )
-def brief(inputs: Inputs) -> dict:
+def brief(inputs: Inputs, ctx: Ctx) -> dict:
     about = inputs["websites"].value()
     email = inputs["emails"].value()
     lines = [
@@ -104,5 +113,7 @@ def brief(inputs: Inputs) -> dict:
         for site in about
     ]
     subject = f"Brief on {len(lines)} leads"
+    ctx.log.info(f"Sending the brief on {len(lines)} leads")
     send_email(subject, "\n\n".join(lines))
+    ctx.log.info("Brief sent")
     return {"leads": len(lines)}
